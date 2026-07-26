@@ -1,0 +1,72 @@
+# Dependencies
+node_modules/
+.npm/
+.pnpm-store/
+
+# Frontend build output and caches
+dist/
+dist-ssr/
+.vite/
+.cache/
+coverage/
+*.tsbuildinfo
+
+# Rust / Tauri build output
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Environment variables and local configuration
+.env
+.env.*
+!.env.example
+*.local
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# IDE and editor settings
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Operating-system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# User books, notes, and application-generated image assets
+# Keep personal libraries in one of these folders if they are inside the repo.
+/books/
+/libraries/
+/library-data/
+/user-data/
+/notes/
+**/*.assets/
+*.pdf
+
+# Temporary and backup files
+*.tmp
+*.temp
+*.bak
+*.old
+*~
+
+# Accidental local command output
+/src-tauri/2
+
+# Keep reproducible dependency manifests and lock files committed:
+# package.json
+# package-lock.json
+# src-tauri/Cargo.toml
+# src-tauri/Cargo.lock

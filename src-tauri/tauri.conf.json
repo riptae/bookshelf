@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "bookshelf-reader",
+  "version": "0.1.0",
+  "identifier": "com.yun.bookshelfreader",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+  {
+    "title": "나의 책장",
+    "width": 1300,
+    "height": 700,
+    "minWidth": 900,
+    "minHeight": 600,
+    "resizable": true,
+    "center": true,
+    "fullscreen": false
+  }
+],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}
