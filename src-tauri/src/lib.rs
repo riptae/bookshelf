@@ -5,7 +5,36 @@ use std::fs;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::time::UNIX_EPOCH;
-use tauri::ipc::Response;
+use tauri::{ipc::Response, AppHandle, Manager};
+
+#[tauri::command]
+fn load_app_storage(app: AppHandle) -> Result<Option<String>, String> {
+    let storage_path = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("앱 데이터 경로를 확인하지 못했습니다: {}", error))?
+        .join("bookshelf-storage.json");
+
+    if !storage_path.exists() {
+        return Ok(None);
+    }
+
+    fs::read_to_string(storage_path)
+        .map(Some)
+        .map_err(|error| format!("앱 설정을 읽지 못했습니다: {}", error))
+}
+
+#[tauri::command]
+fn save_app_storage(app: AppHandle, content: String) -> Result<(), String> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("앱 데이터 경로를 확인하지 못했습니다: {}", error))?;
+    fs::create_dir_all(&data_dir)
+        .map_err(|error| format!("앱 데이터 폴더를 만들지 못했습니다: {}", error))?;
+    fs::write(data_dir.join("bookshelf-storage.json"), content)
+        .map_err(|error| format!("앱 설정을 저장하지 못했습니다: {}", error))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -303,6 +332,37 @@ fn create_folder(directory: String, folder_name: String) -> Result<String, Strin
 }
 
 #[tauri::command]
+fn rename_library_directory(path: String, folder_name: String) -> Result<String, String> {
+    let current_path = Path::new(&path);
+    if !current_path.exists() || !current_path.is_dir() {
+        return Err(format!("책장 폴더를 찾을 수 없습니다: {}", path));
+    }
+
+    let name = folder_name.trim();
+    if name.is_empty() {
+        return Err("폴더명을 입력해 주세요.".to_string());
+    }
+    if name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
+        return Err("폴더명에 사용할 수 없는 문자가 있습니다.".to_string());
+    }
+
+    let parent = current_path
+        .parent()
+        .ok_or_else(|| "상위 폴더를 확인할 수 없습니다.".to_string())?;
+    let new_path = parent.join(name);
+    if new_path == current_path {
+        return Ok(path);
+    }
+    if new_path.exists() {
+        return Err("같은 이름의 폴더가 이미 있습니다.".to_string());
+    }
+
+    fs::rename(current_path, &new_path)
+        .map_err(|error| format!("책장 폴더명을 변경하지 못했습니다: {}", error))?;
+    Ok(new_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn move_document(
     path: String,
     source_library_directory: String,
@@ -357,7 +417,10 @@ pub fn run() {
         create_text_document,
         list_folders,
         create_folder,
-        move_document
+        rename_library_directory,
+        move_document,
+        load_app_storage,
+        save_app_storage
     ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

@@ -57,6 +57,27 @@ const LIBRARY_WIDTH_STORAGE_KEY = "bookshelf-library-width";
 const SHELF_LAYOUT_STORAGE_KEY = "bookshelf-shelf-layout";
 const PAGE_VIEW_STORAGE_KEY = "bookshelf-page-view";
 const LAST_LIBRARY_STORAGE_KEY = "bookshelf-last-library";
+const CALENDAR_TARGET_STORAGE_KEY = "bookshelf-calendar-target";
+const APP_STORAGE_KEYS = [
+  LIBRARY_STORAGE_KEY,
+  BOOK_ORDER_STORAGE_KEY,
+  READING_STATS_STORAGE_KEY,
+  TOC_STORAGE_KEY,
+  LIBRARY_WIDTH_STORAGE_KEY,
+  SHELF_LAYOUT_STORAGE_KEY,
+  PAGE_VIEW_STORAGE_KEY,
+  LAST_LIBRARY_STORAGE_KEY,
+  CALENDAR_TARGET_STORAGE_KEY,
+] as const;
+
+function collectAppStorage() {
+  return Object.fromEntries(
+    APP_STORAGE_KEYS.flatMap((key) => {
+      const value = localStorage.getItem(key);
+      return value === null ? [] : [[key, value]];
+    }),
+  );
+}
 
 type BookOrderMetadata = Record<string, { order: number }>;
 type ReadingStats = Record<string, { seconds: number; count: number }>;
@@ -210,12 +231,33 @@ function MarkdownAssetImage({
   documentPath,
   source,
   alt,
+  widthPercent,
+  heightPercent,
+  onResize,
 }: {
   documentPath: string;
   source: string;
   alt: string;
+  widthPercent: number;
+  heightPercent: number;
+  onResize?: (size: { width: number; height: number }) => void;
 }) {
   const [imageUrl, setImageUrl] = useState("");
+  const [previewWidth, setPreviewWidth] = useState(widthPercent);
+  const [previewHeight, setPreviewHeight] = useState(heightPercent);
+  const resizeRef = useRef<{
+    startX: number;
+    startY: number;
+    startWidth: number;
+    startHeight: number;
+    currentWidth: number;
+    currentHeight: number;
+    containerWidth: number;
+    containerHeight: number;
+  } | null>(null);
+
+  useEffect(() => setPreviewWidth(widthPercent), [widthPercent]);
+  useEffect(() => setPreviewHeight(heightPercent), [heightPercent]);
 
   useEffect(() => {
     let objectUrl = "";
@@ -249,7 +291,71 @@ function MarkdownAssetImage({
   }, [documentPath, source]);
 
   return imageUrl ? (
-    <img src={imageUrl} alt={alt} draggable={false} />
+    <span
+      className="markdown-image-frame"
+      style={{
+        width: `${previewWidth}%`,
+        height: `${previewHeight}%`,
+      }}
+    >
+      <img src={imageUrl} alt={alt} draggable={false} />
+      {onResize && (
+        <button
+          type="button"
+          className="markdown-image-resizer"
+          title="드래그하여 이미지 크기 조절"
+          aria-label="이미지 크기 조절"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            const container = event.currentTarget.parentElement?.parentElement;
+            resizeRef.current = {
+              startX: event.clientX,
+              startY: event.clientY,
+              startWidth: previewWidth,
+              startHeight: previewHeight,
+              currentWidth: previewWidth,
+              currentHeight: previewHeight,
+              containerWidth: container?.clientWidth ?? 1,
+              containerHeight: container?.clientHeight ?? 1,
+            };
+          }}
+          onPointerMove={(event) => {
+            const resize = resizeRef.current;
+            if (!resize) return;
+            const deltaPercent =
+              ((event.clientX - resize.startX) / resize.containerWidth) * 100;
+            const deltaHeightPercent =
+              ((event.clientY - resize.startY) / resize.containerHeight) * 100;
+            resize.currentWidth = Math.min(
+              100,
+              Math.max(20, resize.startWidth + deltaPercent),
+            );
+            resize.currentHeight = Math.min(
+              100,
+              Math.max(15, resize.startHeight + deltaHeightPercent),
+            );
+            setPreviewWidth(resize.currentWidth);
+            setPreviewHeight(resize.currentHeight);
+          }}
+          onPointerUp={(event) => {
+            if (!resizeRef.current) return;
+            event.currentTarget.releasePointerCapture(event.pointerId);
+            onResize({
+              width: Math.round(resizeRef.current.currentWidth),
+              height: Math.round(resizeRef.current.currentHeight),
+            });
+            resizeRef.current = null;
+          }}
+          onPointerCancel={() => {
+            resizeRef.current = null;
+            setPreviewWidth(widthPercent);
+            setPreviewHeight(heightPercent);
+          }}
+        />
+      )}
+    </span>
   ) : (
     <span className="markdown-image-loading">이미지 불러오는 중…</span>
   );
@@ -258,25 +364,50 @@ function MarkdownAssetImage({
 function MarkdownContent({
   text,
   documentPath,
+  onTextChange,
 }: {
   text: string;
   documentPath: string;
+  onTextChange?: (text: string) => void;
 }) {
-  const imagePattern = /!\[([^\]]*)\]\(([^)]+)\)/g;
+  const imagePattern =
+    /!\[([^\]]*)\]\(([^)]+)\)(?:\{width=(\d+)%(?:;height=(\d+)%)?\})?/g;
   const parts: ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = imagePattern.exec(text)) !== null) {
+    const matchIndex = match.index;
+    const fullMatch = match[0];
+    const imageAlt = match[1];
+    const imageSource = match[2];
+    const widthPercent = Math.min(100, Math.max(20, Number(match[3]) || 90));
+    const heightPercent = Math.min(100, Math.max(15, Number(match[4]) || 72));
     if (match.index > lastIndex) {
       parts.push(text.slice(lastIndex, match.index));
     }
     parts.push(
       <MarkdownAssetImage
-        key={`${match.index}-${match[2]}`}
+        key={`${matchIndex}-${imageSource}`}
         documentPath={documentPath}
-        source={match[2]}
-        alt={match[1]}
+        source={imageSource}
+        alt={imageAlt}
+        widthPercent={widthPercent}
+        heightPercent={heightPercent}
+        onResize={
+          onTextChange
+            ? (newSize) => {
+                const replacement =
+                  `![${imageAlt}](${imageSource})` +
+                  `{width=${newSize.width}%;height=${newSize.height}%}`;
+                onTextChange(
+                  text.slice(0, matchIndex) +
+                    replacement +
+                    text.slice(matchIndex + fullMatch.length),
+                );
+              }
+            : undefined
+        }
       />,
     );
     lastIndex = match.index + match[0].length;
@@ -288,6 +419,136 @@ function MarkdownContent({
   return <>{parts}</>;
 }
 
+function MiniCalendar() {
+  const [today, setToday] = useState(() => new Date());
+  const [targetValue, setTargetValue] = useState(
+    () => localStorage.getItem(CALENDAR_TARGET_STORAGE_KEY) ?? "",
+  );
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const todayDate = new Date(year, month, today.getDate());
+  const minimumDateValue = [
+    year,
+    String(month + 1).padStart(2, "0"),
+    String(today.getDate()).padStart(2, "0"),
+  ].join("-");
+  const parsedTarget = targetValue
+    ? (() => {
+        const [targetYear, targetMonth, targetDay] = targetValue
+          .split("-")
+          .map(Number);
+        return new Date(targetYear, targetMonth - 1, targetDay);
+      })()
+    : null;
+  const targetDate =
+    parsedTarget && parsedTarget >= todayDate ? parsedTarget : null;
+  const calendarStart = targetDate
+    ? new Date(
+        year,
+        month,
+        today.getDate() - todayDate.getDay(),
+      )
+    : new Date(year, month, 1 - new Date(year, month, 1).getDay());
+  const calendarEnd = targetDate
+    ? new Date(
+        targetDate.getFullYear(),
+        targetDate.getMonth(),
+        targetDate.getDate() + (6 - targetDate.getDay()),
+      )
+    : new Date(year, month + 1, 0);
+  if (!targetDate) {
+    calendarEnd.setDate(calendarEnd.getDate() + (6 - calendarEnd.getDay()));
+  }
+  const cellCount =
+    Math.round(
+      (calendarEnd.getTime() - calendarStart.getTime()) / 86_400_000,
+    ) + 1;
+  const cells = Array.from({ length: cellCount }, (_, index) => {
+    const date = new Date(calendarStart);
+    date.setDate(calendarStart.getDate() + index);
+    const inCurrentMonth =
+      date.getFullYear() === year && date.getMonth() === month;
+    const inRange =
+      !!targetDate && date >= todayDate && date <= targetDate;
+    return {
+      date,
+      visible: targetDate ? inRange : inCurrentMonth,
+      inRange,
+      isToday: date.getTime() === todayDate.getTime(),
+      isTarget: !!targetDate && date.getTime() === targetDate.getTime(),
+    };
+  });
+  const headerText = targetDate
+    ? `${month + 1}월 ${today.getDate()}일 — ${
+        targetDate.getMonth() + 1
+      }월 ${targetDate.getDate()}일`
+    : `${year}년 ${month + 1}월`;
+
+  return (
+    <section className="mini-calendar" aria-label={headerText}>
+      <header>
+        <span>{headerText}</span>
+        <label className="calendar-add-button" title="목표 날짜 선택">
+          <span aria-hidden="true">+</span>
+          <input
+            type="date"
+            min={minimumDateValue}
+            value={targetValue}
+            onChange={(event) => {
+              const value = event.target.value;
+              setTargetValue(value);
+              if (value) {
+                localStorage.setItem(CALENDAR_TARGET_STORAGE_KEY, value);
+              } else {
+                localStorage.removeItem(CALENDAR_TARGET_STORAGE_KEY);
+              }
+            }}
+            aria-label="목표 날짜 선택"
+          />
+        </label>
+      </header>
+      <div className="mini-calendar-weekdays" aria-hidden="true">
+        {["일", "월", "화", "수", "목", "금", "토"].map((weekday) => (
+          <span key={weekday}>{weekday}</span>
+        ))}
+      </div>
+      <div
+        className="mini-calendar-days"
+        style={{
+          gridTemplateRows: `repeat(${Math.max(
+            targetDate ? 5 : 1,
+            cellCount / 7,
+          )}, minmax(0, 1fr))`,
+        }}
+      >
+        {cells.map((cell, index) => (
+          <span
+            key={index}
+            className={[
+              cell.visible ? "" : "empty",
+              cell.inRange ? "range" : "",
+              cell.isToday ? "today" : "",
+              cell.isTarget ? "target" : "",
+            ].filter(Boolean).join(" ")}
+          >
+            {cell.visible
+              ? cell.date.getDate() === 1
+                ? `${cell.date.getMonth() + 1}/1`
+                : cell.date.getDate()
+              : null}
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function saveLibraries(libraries: Library[]) {
   localStorage.setItem(
     LIBRARY_STORAGE_KEY,
@@ -296,6 +557,7 @@ function saveLibraries(libraries: Library[]) {
 }
 
 function App() {
+  const [isNativeStorageReady, setIsNativeStorageReady] = useState(false);
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [books, setBooks] = useState<Book[]>([]);
   const [activeLibraryId, setActiveLibraryId] = useState("all");
@@ -314,6 +576,62 @@ function App() {
   const [error, setError] = useState("");
   const [documentData, setDocumentData] =
   useState<ArrayBuffer | null>(null);
+
+  useEffect(() => {
+    const hydrateNativeStorage = async () => {
+      try {
+        const savedContent = await invoke<string | null>("load_app_storage");
+        const localLibraries = localStorage.getItem(LIBRARY_STORAGE_KEY);
+
+        if (savedContent && !localLibraries) {
+          const savedValues = JSON.parse(savedContent) as Record<string, string>;
+          for (const key of APP_STORAGE_KEYS) {
+            const value = savedValues[key];
+            if (typeof value === "string") {
+              localStorage.setItem(key, value);
+            }
+          }
+          window.location.reload();
+          return;
+        }
+
+        const currentValues = collectAppStorage();
+        if (Object.keys(currentValues).length > 0) {
+          await invoke("save_app_storage", {
+            content: JSON.stringify(currentValues),
+          });
+        }
+      } catch (cause) {
+        console.error("Failed to synchronize native app storage", cause);
+      } finally {
+        setIsNativeStorageReady(true);
+      }
+    };
+
+    void hydrateNativeStorage();
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeStorageReady) {
+      return;
+    }
+
+    const syncStorage = () => {
+      void invoke("save_app_storage", {
+        content: JSON.stringify(collectAppStorage()),
+      }).catch((cause) => {
+        console.error("Failed to save native app storage", cause);
+      });
+    };
+    const timer = window.setInterval(syncStorage, 1000);
+    window.addEventListener("beforeunload", syncStorage);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("beforeunload", syncStorage);
+      syncStorage();
+    };
+  }, [isNativeStorageReady]);
 
   const [textContent, setTextContent] = useState("");
   const [isTextSaving, setIsTextSaving] = useState(false);
@@ -334,6 +652,16 @@ function App() {
     y: number;
     bookId: string;
   } | null>(null);
+  const [libraryMenu, setLibraryMenu] = useState<{
+    x: number;
+    y: number;
+    libraryId: string;
+  } | null>(null);
+  const [editingLibrary, setEditingLibrary] = useState<Library | null>(null);
+  const [editLibraryName, setEditLibraryName] = useState("");
+  const [editFolderName, setEditFolderName] = useState("");
+  const [editLibraryError, setEditLibraryError] = useState("");
+  const [isEditingLibrary, setIsEditingLibrary] = useState(false);
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [createFolderLibraryId, setCreateFolderLibraryId] = useState("");
   const [createFolderName, setCreateFolderName] = useState("새 폴더");
@@ -693,16 +1021,28 @@ useEffect(() => {
   measureElement.style.width = `${textBodySize.width}px`;
 
   const pages: string[] = [];
-  const imageMarkdownPattern = /!\[[^\]]*\]\([^)]+\)/g;
+  const imageMarkdownPattern =
+    /!\[[^\]]*\]\([^)]+\)(?:\{width=\d+%(?:;height=(\d+)%)?\})?/g;
   const lineHeight = Math.max(1, 16 * scale * 1.9);
-  const reservedImageLines = Math.max(
-    8,
-    Math.ceil((textBodySize.height * 0.5) / lineHeight),
-  );
   const measurePageSlice = (value: string) =>
     value.replace(
       imageMarkdownPattern,
-      `\n${"\n".repeat(reservedImageLines)}\n`,
+      (_image, savedHeight: string | undefined) => {
+        const heightPercent = Math.min(
+          100,
+          Math.max(15, Number(savedHeight) || 72),
+        );
+        const reservedImageLines = Math.max(
+          4,
+          Math.ceil(
+            (
+              textBodySize.height * (heightPercent / 100) * 0.58 +
+              28
+            ) / lineHeight,
+          ),
+        );
+        return "\n".repeat(reservedImageLines);
+      },
     );
   const protectImageBoundary = (end: number, pageStart: number) => {
     imageMarkdownPattern.lastIndex = 0;
@@ -962,7 +1302,13 @@ const pdfPageWidth = Math.max(
           aria-label={label}
           title="더블클릭하여 편집"
         >
-          <MarkdownContent text={pageText} documentPath={selectedBook.path} />
+          <MarkdownContent
+            text={pageText}
+            documentPath={selectedBook.path}
+            onTextChange={(updatedText) =>
+              void saveEditedTextPage(pageIndex, updatedText)
+            }
+          />
         </div>
       );
     }
@@ -1444,7 +1790,7 @@ const pdfPageWidth = Math.max(
 
   function handleRemoveLibrary(library: Library) {
     const approved = window.confirm(
-      `"${library.name}" 책장을 목록에서 제거할까요?\n\n실제 폴더와 파일은 삭제되지 않습니다.`,
+      `"${library.name}" 책장을 정말 삭제합니까?\n\n앱의 책장 목록에서만 제거되며 실제 폴더와 책 파일은 삭제되지 않습니다.`,
     );
 
     if (!approved) {
@@ -1470,6 +1816,61 @@ const pdfPageWidth = Math.max(
 
     if (selectedBook?.libraryId === library.id) {
       setSelectedBookId(null);
+    }
+  }
+
+  function openEditLibraryDialog(library: Library) {
+    const folderName =
+      library.path.split(/[\\/]/).filter(Boolean).pop() ?? library.name;
+    setLibraryMenu(null);
+    setEditingLibrary(library);
+    setEditLibraryName(library.name);
+    setEditFolderName(folderName);
+    setEditLibraryError("");
+  }
+
+  async function handleEditLibrary() {
+    if (!editingLibrary) return;
+    const libraryName = editLibraryName.trim();
+    const folderName = editFolderName.trim();
+    if (!libraryName || !folderName) {
+      setEditLibraryError("폴더명과 책장 이름을 모두 입력해 주세요.");
+      return;
+    }
+
+    setIsEditingLibrary(true);
+    setEditLibraryError("");
+    try {
+      const currentFolderName =
+        editingLibrary.path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+      const updatedPath =
+        folderName === currentFolderName
+          ? editingLibrary.path
+          : await invoke<string>("rename_library_directory", {
+              path: editingLibrary.path,
+              folderName,
+            });
+      const updatedLibraries = libraries.map((library) =>
+        library.id === editingLibrary.id
+          ? { ...library, name: libraryName, path: updatedPath }
+          : library,
+      );
+
+      setLibraries(updatedLibraries);
+      saveLibraries(updatedLibraries);
+      if (selectedBook?.libraryId === editingLibrary.id) {
+        setSelectedBookId(null);
+      }
+      setEditingLibrary(null);
+      await scanLibraries(updatedLibraries, false);
+    } catch (cause) {
+      setEditLibraryError(
+        typeof cause === "string"
+          ? cause
+          : "책장 정보를 수정하지 못했습니다.",
+      );
+    } finally {
+      setIsEditingLibrary(false);
     }
   }
 
@@ -2147,6 +2548,14 @@ const pdfPageWidth = Math.max(
               <div
                 className="library-list-item"
                 key={library.id}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setLibraryMenu({
+                    x: Math.min(event.clientX, window.innerWidth - 210),
+                    y: Math.min(event.clientY, window.innerHeight - 110),
+                    libraryId: library.id,
+                  });
+                }}
               >
                 <button
                   type="button"
@@ -2166,16 +2575,6 @@ const pdfPageWidth = Math.max(
                   <strong>{bookCount}</strong>
                 </button>
 
-                <button
-                  type="button"
-                  className="remove-library-button"
-                  onClick={() =>
-                    handleRemoveLibrary(library)
-                  }
-                  title="책장 목록에서 제거"
-                >
-                  ×
-                </button>
               </div>
             );
           })}
@@ -2197,6 +2596,14 @@ const pdfPageWidth = Math.max(
                   className={`library-list-item library-card-swap ${
                     librarySwap ? `swap-${librarySwap.direction}` : ""
                   }`}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setLibraryMenu({
+                      x: Math.min(event.clientX, window.innerWidth - 210),
+                      y: Math.min(event.clientY, window.innerHeight - 110),
+                      libraryId: activeLibrary.id,
+                    });
+                  }}
                 >
                   <button
                     type="button"
@@ -2209,14 +2616,6 @@ const pdfPageWidth = Math.max(
                       <small>{activeLibrary.path}</small>
                     </span>
                     <strong>{bookCount}</strong>
-                  </button>
-                  <button
-                    type="button"
-                    className="remove-library-button"
-                    onClick={() => handleRemoveLibrary(activeLibrary)}
-                    title="책장 목록에서 제거"
-                  >
-                    ×
                   </button>
                 </div>
               );
@@ -2372,6 +2771,8 @@ const pdfPageWidth = Math.max(
               )}
             </div>
           )}
+
+          <MiniCalendar />
         </section>
       </aside>
 
@@ -2745,6 +3146,51 @@ const pdfPageWidth = Math.max(
         </footer>
       </section>
 
+      {libraryMenu && (
+        <>
+          <button
+            type="button"
+            className="context-menu-backdrop"
+            onClick={() => setLibraryMenu(null)}
+            aria-label="메뉴 닫기"
+          />
+          <div
+            className="shelf-context-menu"
+            role="menu"
+            style={{ left: libraryMenu.x, top: libraryMenu.y }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="destructive-menu-item"
+              onClick={() => {
+                const library = libraries.find(
+                  (item) => item.id === libraryMenu.libraryId,
+                );
+                setLibraryMenu(null);
+                if (library) handleRemoveLibrary(library);
+              }}
+            >
+              <span>×</span>
+              책장 삭제
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const library = libraries.find(
+                  (item) => item.id === libraryMenu.libraryId,
+                );
+                if (library) openEditLibraryDialog(library);
+              }}
+            >
+              <span>✎</span>
+              책장 수정
+            </button>
+          </div>
+        </>
+      )}
+
       {shelfMenu && (
         <>
           <button
@@ -2889,6 +3335,63 @@ const pdfPageWidth = Math.max(
                 disabled={isCreatingText}
               >
                 {isCreatingText ? "생성 중…" : "만들기"}
+              </button>
+            </footer>
+          </form>
+        </div>
+      )}
+
+      {editingLibrary && (
+        <div className="dialog-backdrop" role="presentation">
+          <form
+            className="create-text-dialog"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleEditLibrary();
+            }}
+          >
+            <header>
+              <span>EDIT LIBRARY</span>
+              <h2>책장 수정</h2>
+              <p>실제 폴더명과 앱에 표시되는 책장 이름을 수정합니다.</p>
+            </header>
+            <label>
+              <span>폴더명</span>
+              <input
+                value={editFolderName}
+                onChange={(event) => setEditFolderName(event.target.value)}
+                disabled={isEditingLibrary}
+              />
+            </label>
+            <p className="dialog-hint">
+              폴더명을 변경하면 디스크의 실제 폴더 이름도 변경됩니다.
+            </p>
+            <label>
+              <span>책장 이름</span>
+              <input
+                autoFocus
+                value={editLibraryName}
+                onChange={(event) => setEditLibraryName(event.target.value)}
+                disabled={isEditingLibrary}
+              />
+            </label>
+            {editLibraryError && (
+              <p className="create-text-error">{editLibraryError}</p>
+            )}
+            <footer>
+              <button
+                type="button"
+                onClick={() => setEditingLibrary(null)}
+                disabled={isEditingLibrary}
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="primary"
+                disabled={isEditingLibrary}
+              >
+                {isEditingLibrary ? "수정 중…" : "저장"}
               </button>
             </footer>
           </form>
